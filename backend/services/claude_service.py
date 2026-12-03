@@ -16,7 +16,70 @@ env_path = Path(__file__).resolve().parents[1] / ".env"
 load_dotenv(env_path)
 
 client = anthropic.Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
-MODEL = "claude-sonnet-4-6"
+# Which Claude model each task uses. Change a value here to switch that task's model.
+MODELS = {
+    "chat": "claude-sonnet-5-5",                  # conversation replies (normal + streaming)
+    "opening_message": "claude-sonnet-5-5",       # first message of a new conversation
+    "message_analysis": "claude-sonnet-5-5",      # finding errors in the learner's messages
+    "session_summary": "claude-sonnet-5-5",       # end-of-conversation summary
+    "translation": "claude-sonnet-5-5",
+    "teacher_rule": "claude-sonnet-5-5",          # "ask the teacher" grammar explanations
+    "flashcards": "claude-sonnet-5-5",
+    "vocabulary_cloze": "claude-sonnet-5-5",
+    "style_rewrite": "claude-sonnet-5-5",
+    "resource_questions": "claude-sonnet-5-5",
+    "topic_classification": "claude-sonnet-5-5",
+    "exercise_generation": "claude-sonnet-5-5",
+    "exercise_review": "claude-sonnet-5-5",       # checks a generated exercise before it's shown
+}
+
+# Thinking settings per model. Models not listed here use the API default.
+# Sonnet 5.5 thinks before every answer by default; "between_tools" turns that off,
+# which keeps answers fast and cheap for these short, structured tasks.
+THINKING_BY_MODEL = {
+    "claude-sonnet-5-5": {"type": "between_tools"},
+}
+
+
+# Optional thinking for tasks that need careful checking. Set a task to True to let
+# the model reason before answering: better accuracy, but slower and more output tokens.
+THINKING_TASKS = {
+    "message_analysis": False,
+    "exercise_generation": False,
+    "exercise_review": False,
+}
+# How much the model thinks when a task above is on: "low", "medium" or "high".
+THINKING_EFFORT = "medium"
+# Extra room added to max_tokens when thinking is on, because thinking tokens count
+# toward the limit. Without it, the answer could be cut off.
+THINKING_EXTRA_TOKENS = 8000
+
+
+def _model_kwargs(task: str, max_tokens: Optional[int] = None) -> Dict[str, Any]:
+    """Model id, thinking setting and (if given) max_tokens for a task in MODELS."""
+    model = MODELS[task]
+    kwargs: Dict[str, Any] = {"model": model}
+    if THINKING_TASKS.get(task):
+        kwargs["thinking"] = {"type": "adaptive"}
+        kwargs["output_config"] = {"effort": THINKING_EFFORT}
+        if max_tokens is not None:
+            max_tokens += THINKING_EXTRA_TOKENS
+    else:
+        thinking = THINKING_BY_MODEL.get(model)
+        if thinking:
+            kwargs["thinking"] = thinking
+    if max_tokens is not None:
+        kwargs["max_tokens"] = max_tokens
+    return kwargs
+
+
+def _response_text(response: Any) -> str:
+    """Text of a response, skipping thinking blocks that some models return first."""
+    return "".join(
+        block.text
+        for block in response.content
+        if getattr(block, "type", "text") == "text"
+    ).strip()
 CEFR_LEVELS = {"A1", "A2", "B1", "B2", "C1", "C2"}
 FLASHCARD_BATCH_SIZE = 8
 FLASHCARD_MAX_OUTPUT_TOKENS = 16000
@@ -952,13 +1015,13 @@ def get_chat_response(
     messages.append({"role": "user", "content": user_message})
 
     response = client.messages.create(
-        model=MODEL,
+        **_model_kwargs("chat"),
         max_tokens=2048,
         system=_build_conversation_system_prompt(topic, level),
         messages=messages,
     )
 
-    raw_text = response.content[0].text.strip()
+    raw_text = _response_text(response)
 
     try:
         data = _load_jsonish_object(raw_text)
@@ -983,7 +1046,7 @@ def stream_chat_reply(
     messages = conversation_history.copy()
     messages.append({"role": "user", "content": user_message})
     with client.messages.stream(
-        model=MODEL,
+        **_model_kwargs("chat"),
         max_tokens=512,
         system=_build_conversation_reply_prompt(topic, level),
         messages=messages,
@@ -1107,7 +1170,7 @@ def analyze_message_batch(messages: List[Dict[str, Any]], level: str = "C1") -> 
         return []
     prompt = _build_message_analysis_prompt(messages, level)
     for attempt in range(2):
-        response = client.messages.create(model=MODEL, max_tokens=2600,
+        response = client.messages.create(**_model_kwargs("message_analysis", max_tokens=2600),
                                          messages=[{"role": "user", "content": prompt}])
         logger.info(
             "claude.analysis.response message_id=%s stop_reason=%s attempt=%s/2 batch_size=%s",
@@ -1119,7 +1182,7 @@ def analyze_message_batch(messages: List[Dict[str, Any]], level: str = "C1") -> 
         raw_results: Any = None
         by_id: Dict[int, Dict[str, Any]] = {}
         try:
-            data = _load_jsonish_object(response.content[0].text.strip())
+            data = _load_jsonish_object(_response_text(response))
             raw_results = data.get("messages")
             if not isinstance(raw_results, list) or len(raw_results) != len(messages):
                 raise ValueError("Return every requested message exactly once")
@@ -1179,11 +1242,11 @@ def analyze_message_batch(messages: List[Dict[str, Any]], level: str = "C1") -> 
 def generate_opening_message(topic: str, level: str = "C1") -> str:
     """Generate a short assistant opener before the learner sends a message."""
     response = client.messages.create(
-        model=MODEL,
+        **_model_kwargs("opening_message"),
         max_tokens=160,
         messages=[{"role": "user", "content": _build_opening_message_prompt(topic, level)}],
     )
-    return response.content[0].text.strip()
+    return _response_text(response)
 
 
 #── Session summary ─────────────────────────────────────────────────────────
@@ -1198,11 +1261,11 @@ def generate_session_summary(
     prompt = _build_session_summary_prompt(messages, errors, topic, level)
     for attempt in range(2):
         response = client.messages.create(
-            model=MODEL, max_tokens=800,
+            **_model_kwargs("session_summary"), max_tokens=800,
             messages=[{"role": "user", "content": prompt}],
         )
         try:
-            data = _load_jsonish_object(response.content[0].text.strip())
+            data = _load_jsonish_object(_response_text(response))
             estimated_level = str(data.get("estimated_level", "")).strip().upper()
             summary = data.get("summary")
             if estimated_level not in CEFR_LEVELS or not isinstance(summary, str) or not summary.strip():
@@ -1240,11 +1303,11 @@ def translate_text(
     )
 
     response = client.messages.create(
-        model=MODEL,
+        **_model_kwargs("translation"),
         max_tokens=500,
         messages=[{"role": "user", "content": prompt}],
     )
-    raw_text = response.content[0].text.strip()
+    raw_text = _response_text(response)
 
     try:
         data = _load_jsonish_object(raw_text)
@@ -1298,11 +1361,11 @@ def generate_teacher_rule(
     prompt = _build_teacher_rule_prompt(clean_question, level)
 
     response = client.messages.create(
-        model=MODEL,
+        **_model_kwargs("teacher_rule"),
         max_tokens=1000,
         messages=[{"role": "user", "content": prompt}],
     )
-    raw_text = response.content[0].text.strip()
+    raw_text = _response_text(response)
 
     try:
         data = _load_jsonish_object(raw_text)
@@ -1385,7 +1448,7 @@ def _generate_flashcard_batch(
 
     try:
         response = client.messages.create(
-            model=MODEL,
+            **_model_kwargs("flashcards"),
             max_tokens=max(1800, min(FLASHCARD_MAX_OUTPUT_TOKENS, count * 450)),
             timeout=FLASHCARD_REQUEST_TIMEOUT_SECONDS,
             messages=[{"role": "user", "content": prompt}],
@@ -1662,12 +1725,12 @@ Return ONLY this JSON structure:
 {retry_instruction}"""
 
     response = client.messages.create(
-        model=MODEL,
+        **_model_kwargs("vocabulary_cloze"),
         max_tokens=max(2200, min(6000, len(cards) * 500)),
         system=EXERCISE_SYSTEM_PROMPT,
         messages=[{"role": "user", "content": prompt}],
     )
-    return _load_jsonish_object(response.content[0].text.strip())
+    return _load_jsonish_object(_response_text(response))
 
 
 #── Style rewrite ───────────────────────────────────────────────────────────
@@ -1775,7 +1838,7 @@ def rewrite_session_style(
             session_id=session_id,
             user_id=user_id,
         )
-    selected_model = MODEL
+    selected_model = MODELS["style_rewrite"]
 
     prompt = _build_style_rewrite_prompt(
         messages=messages,
@@ -1797,11 +1860,11 @@ def rewrite_session_style(
     )
 
     response = client.messages.create(
-        model=selected_model,
+        **_model_kwargs("style_rewrite"),
         max_tokens=max_tokens,
         messages=[{"role": "user", "content": prompt}],
     )
-    raw_text = response.content[0].text.strip()
+    raw_text = _response_text(response)
     stop_reason = getattr(response, "stop_reason", None)
 
     logger.info(
@@ -1853,11 +1916,11 @@ def generate_resource_questions(
     prompt = _build_resource_questions_prompt(resource, level, question_count)
 
     response = client.messages.create(
-        model=MODEL,
+        **_model_kwargs("resource_questions"),
         max_tokens=1500,
         messages=[{"role": "user", "content": prompt}],
     )
-    raw_text = response.content[0].text.strip()
+    raw_text = _response_text(response)
 
     try:
         data = _load_jsonish_object(raw_text)
@@ -1928,13 +1991,13 @@ Examples:
 - "adjective endings in accusative" -> {{"category": "grammar", "subcategory": "Adjektivdeklination im Akkusativ"}}"""
 
     response = client.messages.create(
-        model=MODEL,
+        **_model_kwargs("topic_classification"),
         max_tokens=300,
         system=EXERCISE_SYSTEM_PROMPT,
         messages=[{"role": "user", "content": prompt}],
     )
 
-    data = _load_jsonish_object(response.content[0].text.strip())
+    data = _load_jsonish_object(_response_text(response))
     category = data.get("category")
     if category not in EXERCISE_CATEGORIES:
         category = "grammar"
@@ -2201,7 +2264,7 @@ def _shuffle_multiple_choice(data: Dict[str, Any]) -> Dict[str, Any]:
 def _exercise_response_text(response: Any) -> str:
     if getattr(response, "stop_reason", None) == "max_tokens":
         raise ValueError("response was truncated; produce shorter contexts")
-    return response.content[0].text.strip()
+    return _response_text(response)
 
 
 def generate_exercise(
@@ -2231,8 +2294,7 @@ def generate_exercise(
             validation_feedback=validation_feedback,
         )
         response = client.messages.create(
-            model=MODEL,
-            max_tokens=EXERCISE_MAX_OUTPUT_TOKENS,
+            **_model_kwargs("exercise_generation", max_tokens=EXERCISE_MAX_OUTPUT_TOKENS),
             system=EXERCISE_SYSTEM_PROMPT,
             messages=[{"role": "user", "content": prompt}],
         )
@@ -2245,8 +2307,7 @@ def generate_exercise(
                 exercise_variant=exercise_variant,
             )
             review_response = client.messages.create(
-                model=MODEL,
-                max_tokens=EXERCISE_REVIEW_MAX_OUTPUT_TOKENS,
+                **_model_kwargs("exercise_review", max_tokens=EXERCISE_REVIEW_MAX_OUTPUT_TOKENS),
                 system=EXERCISE_REVIEW_SYSTEM_PROMPT,
                 messages=[{
                     "role": "user",

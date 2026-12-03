@@ -1757,7 +1757,7 @@ def test_resources_translate_and_audio_routers_with_mocked_providers(client, use
 
     speech = client.post("/audio/speech", json={"text": "Hallo"})
     assert speech.status_code == 200
-    assert speech.headers["content-type"].startswith("audio/mpeg")
+    assert speech.headers["content-type"].startswith("audio/wav")
 
     pronunciation = client.post(
         "/audio/pronunciation-feedback",

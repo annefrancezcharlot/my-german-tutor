@@ -21,6 +21,8 @@ private_ai_diagnostics/
 !.env.sample
 
 # Python backend
+# Piper voice files are large; downloaded automatically on first use.
+backend/piper_voices/
 __pycache__/
 *.py[cod]
 *.pyo

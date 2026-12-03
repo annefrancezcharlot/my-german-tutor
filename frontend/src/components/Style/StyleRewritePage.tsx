@@ -164,12 +164,14 @@ export const StyleRewritePage: React.FC<Props> = ({ user }) => {
   };
 
   const handleSpeak = async (text: string) => {
-    if (!text.trim() || speakingText) return;
+    if (!text.trim()) return;
 
     setSpeakingText(text);
     setError(null);
+    let interrupted = false;
     try {
-      await playSpeech(text, {
+      // Pressing a button again restarts the audio, so a newer press can interrupt this one.
+      interrupted = await playSpeech(text, {
         style: speechStyleByRewriteMode[rewriteMode],
         model: speechModelByRewriteMode[rewriteMode],
         dialect: selectedSwissDialect,
@@ -177,7 +179,7 @@ export const StyleRewritePage: React.FC<Props> = ({ user }) => {
     } catch {
       setError(t('Audio could not be played.'));
     } finally {
-      setSpeakingText(null);
+      if (!interrupted) setSpeakingText(null);
     }
   };
 
@@ -392,7 +394,6 @@ const RewriteRow: React.FC<{
           <button
             type="button"
             onClick={() => onSpeak(rewrite.original)}
-            disabled={speakingText !== null}
             title={t('Read corrected text aloud')}
             className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-slate-700 hover:text-white disabled:opacity-50"
           >
@@ -418,7 +419,6 @@ const RewriteRow: React.FC<{
           <button
             type="button"
             onClick={() => onSpeak(rewrite.rewritten)}
-            disabled={speakingText !== null}
             title={t('Read rewrite aloud')}
             className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-slate-700 hover:text-white disabled:opacity-50"
           >

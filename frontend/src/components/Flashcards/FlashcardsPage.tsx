@@ -553,17 +553,19 @@ export const FlashcardsPage: React.FC<Props> = ({ user }) => {
   };
 
   const speakText = async (text?: string, style = 'slow clear German pronunciation') => {
-    if (!text?.trim() || speakingText) return;
+    if (!text?.trim()) return;
 
     const cleanText = text.trim();
     setSpeakingText(cleanText);
     setAudioError(null);
+    let interrupted = false;
     try {
-      await playSpeech(cleanText, { style });
+      // Pressing a button again restarts the audio, so a newer press can interrupt this one.
+      interrupted = await playSpeech(cleanText, { style });
     } catch {
       setAudioError(t('Audio could not be played.'));
     } finally {
-      setSpeakingText(null);
+      if (!interrupted) setSpeakingText(null);
     }
   };
 
@@ -1421,7 +1423,6 @@ export const FlashcardsPage: React.FC<Props> = ({ user }) => {
                 <button
                   type="button"
                   onClick={() => speakText(visibleCardText, visibleCardAudioStyle)}
-                  disabled={speakingText !== null}
                   className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-600 px-2 py-2 text-xs font-semibold text-slate-300 transition-colors hover:border-slate-500 hover:text-white disabled:opacity-50 sm:gap-2 sm:px-4 sm:text-sm"
                 >
                   {speakingText === visibleCardText
@@ -1530,7 +1531,6 @@ export const FlashcardsPage: React.FC<Props> = ({ user }) => {
                   <button
                     type="button"
                     onClick={() => speakText(currentCard.example, 'natural German example sentence')}
-                    disabled={speakingText !== null}
                     className="inline-flex items-center gap-2 rounded-xl border border-slate-600 px-3 py-2 text-xs font-semibold text-slate-300 transition-colors hover:border-slate-500 hover:text-white disabled:opacity-50"
                   >
                     {speakingText === currentCard.example

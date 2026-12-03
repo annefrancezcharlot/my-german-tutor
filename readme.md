@@ -69,6 +69,23 @@ current Mini rates and can be updated without code changes through
 `REALTIME_AUDIO_INPUT_PER_MILLION`, `REALTIME_AUDIO_OUTPUT_PER_MILLION`,
 `REALTIME_TEXT_INPUT_PER_MILLION`, and `REALTIME_TEXT_OUTPUT_PER_MILLION`.
 
+## AI models
+
+Each task names its model in one place.
+
+- **Text (Claude):** `MODELS` in `backend/services/claude_service.py` maps each task
+  (chat, message analysis, exercise generation, ...) to a model id. In the same file,
+  `THINKING_TASKS` turns optional thinking on for message analysis, exercise
+  generation and exercise review (off by default).
+- **Audio:** `AUDIO_MODELS` in `backend/services/audio_service.py` sets the models for
+  transcription, live transcription, text-to-speech and the voice conversation
+  partner. `OPENAI_REALTIME_MODEL` in `backend/.env` overrides the voice
+  conversation model.
+
+Text-to-speech uses Piper, a free model that runs on the server. Its voice file
+(~114 MB) is downloaded on first use to `backend/piper_voices/`, or to
+`PIPER_VOICE_DIR` if set.
+
 ## Testing
 
 The project includes:

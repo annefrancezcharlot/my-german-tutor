@@ -16,7 +16,13 @@ from rate_limits import (
     PRONUNCIATION_FEEDBACK_PER_HOUR,
     require_user_rate_limit,
 )
-from services.audio_service import stream_speech, synthesize_speech, transcribe_audio
+from services.audio_service import (
+    AUDIO_MODELS,
+    returns_wav,
+    stream_speech,
+    synthesize_speech,
+    transcribe_audio,
+)
 
 router = APIRouter(prefix="/audio", tags=["audio"], dependencies=[Depends(get_current_user)])
 logger = logging.getLogger(__name__)
@@ -42,7 +48,7 @@ class SpeechRequest(BaseModel):
     text: str = Field(..., min_length=1, max_length=3000)
     voice: str = Field(default="cedar", min_length=1, max_length=40)
     style: str = Field(default="clear standard German", min_length=1, max_length=240)
-    model: str = Field(default="gpt-4o-mini-tts", min_length=1, max_length=120)
+    model: str = Field(default=AUDIO_MODELS["speech"], min_length=1, max_length=120)
     dialect: str | None = Field(default=None, max_length=40)
 
 
@@ -215,6 +221,25 @@ def speech(
             "Content-Disposition": 'inline; filename="speech.wav"',
         }
         return Response(content=audio, media_type="audio/wav", headers=swiss_headers)
+
+    # Piper runs on this server and also returns a complete WAV file.
+    if returns_wav(request.model):
+        try:
+            audio = synthesize_speech(text=request.text, model=request.model)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            logger.exception(
+                "audio.piper_tts_failed model=%s error_type=%s",
+                request.model,
+                type(exc).__name__,
+            )
+            raise HTTPException(
+                status_code=503,
+                detail="Audio service is temporarily unavailable.",
+            ) from exc
+        wav_headers = {**headers, "Content-Disposition": 'inline; filename="speech.wav"'}
+        return Response(content=audio, media_type="audio/wav", headers=wav_headers)
 
     return StreamingResponse(
         stream_speech(

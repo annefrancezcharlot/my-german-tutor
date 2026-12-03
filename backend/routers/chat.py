@@ -37,10 +37,11 @@ from services.discussion_analysis import (
 )
 
 from services.topic_categories import resolve_category
+from services.audio_service import AUDIO_MODELS
 
 router = APIRouter(prefix="/chat", tags=["chat"])
 logger = logging.getLogger(__name__)
-REALTIME_MODEL = os.getenv("OPENAI_REALTIME_MODEL", "gpt-realtime-2.1-mini")
+REALTIME_MODEL = AUDIO_MODELS["realtime_conversation"]
 REALTIME_VOICE = os.getenv("OPENAI_REALTIME_VOICE", "marin")
 REALTIME_VOICES = {
     "alloy",
@@ -99,7 +100,7 @@ def _build_realtime_turn_detection() -> dict:
 def _build_realtime_transcription(topic: str) -> dict:
     """Keep learner speech useful for later analysis instead of normalizing it."""
     return {
-        "model": "gpt-4o-transcribe",
+        "model": AUDIO_MODELS["realtime_transcription"],
         "language": "de",
         "prompt": (
             "This is a German language learner speaking about "

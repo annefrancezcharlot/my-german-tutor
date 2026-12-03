@@ -332,7 +332,7 @@ export const createSpeechAudioUrl = async (
   text: string,
   voice = 'cedar',
   style = 'clear standard German',
-  model = 'gpt-4o-mini-tts',
+  model?: string,  // omitted -> backend default (AUDIO_MODELS["speech"])
   dialect?: string,
 ): Promise<string> => {
   const response = await api.post('/audio/speech', {
@@ -352,7 +352,7 @@ export const createSpeechStream = (
   text: string,
   voice = 'cedar',
   style = 'clear standard German',
-  model = 'gpt-4o-mini-tts',
+  model?: string,  // omitted -> backend default (AUDIO_MODELS["speech"])
   dialect?: string,
 ): Promise<Response> => authenticatedFetch('/audio/speech', {
   method: 'POST',
